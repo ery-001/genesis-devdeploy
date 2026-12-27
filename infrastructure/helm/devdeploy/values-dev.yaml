@@ -1,0 +1,11 @@
+# Local clusters only. These are not real secrets.
+config:
+  ENVIRONMENT: development
+  AUTH_MOCK_MODE: "true"
+  SESSION_COOKIE_SECURE: "false"
+secrets:
+  sessionSecret: local-session-secret
+  secretsEncryptionKey: local-encryption-key
+  githubWebhookSecret: local-webhook-secret
+postgres:
+  password: devdeploy

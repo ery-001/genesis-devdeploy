@@ -1,0 +1,30 @@
+# Runs after install (the bundled database must exist first) and before upgrades.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "devdeploy.fullname" . }}-migrate
+  labels: {{- include "devdeploy.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        {{- include "devdeploy.selector" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- include "devdeploy.podSecurity" . | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "devdeploy.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["alembic", "upgrade", "head"]
+          envFrom: {{- include "devdeploy.envFrom" . | nindent 12 }}
+          securityContext: {{- include "devdeploy.containerSecurity" . | nindent 12 }}
