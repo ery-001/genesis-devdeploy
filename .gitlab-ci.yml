@@ -1,0 +1,116 @@
+# DevDeploy CI: check, test, build the image, then deploy with Helm on request.
+stages: [check, test, build, deploy]
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+variables:
+  CHART: infrastructure/helm/devdeploy
+
+.uv:
+  image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+  variables:
+    UV_CACHE_DIR: $CI_PROJECT_DIR/.uv-cache
+    UV_LINK_MODE: copy
+  cache:
+    key: { files: [apps/api/uv.lock] }
+    paths: [.uv-cache]
+
+api-lint:
+  extends: .uv
+  stage: check
+  needs: []
+  script:
+    - cd apps/api
+    - uv lock --check
+    - uvx ruff check --select E9,F63,F7,F82 src tests
+
+web-check:
+  stage: check
+  needs: []
+  image: node:22-bookworm-slim
+  cache:
+    key: { files: [apps/web/package-lock.json] }
+    paths: [.npm-cache]
+  script:
+    - cd apps/web
+    - npm ci --no-audit --no-fund --cache "$CI_PROJECT_DIR/.npm-cache"
+    - npx next typegen   # generates the route types tsc needs
+    - npx tsc --noEmit
+
+helm-lint:
+  stage: check
+  needs: []
+  image: { name: "alpine/helm:3.16.4", entrypoint: [""] }
+  script:
+    - helm lint --strict "$CHART" -f "$CHART/values-dev.yaml"
+    - helm template devdeploy "$CHART" -f "$CHART/values-dev.yaml" --set ingress.enabled=true --set metrics.podMonitor.enabled=true > /dev/null
+
+monitoring-lint:
+  stage: check
+  needs: []
+  image: { name: "prom/prometheus:v3.1.0", entrypoint: [""] }
+  script:
+    - promtool check rules monitoring/alerts.yml
+
+api-test:
+  extends: .uv
+  stage: test
+  needs: []
+  services:
+    - { name: "postgres:16-alpine", alias: postgres }
+    - { name: "redis:7-alpine", alias: redis }
+  variables:
+    POSTGRES_USER: devdeploy
+    POSTGRES_PASSWORD: devdeploy
+    POSTGRES_DB: devdeploy
+    DATABASE_URL: postgresql+psycopg2://devdeploy:devdeploy@postgres:5432/devdeploy
+    REDIS_URL: redis://redis:6379/0
+    PUBLIC_TUNNEL_ENABLED: "false"
+  script:
+    - cd apps/api
+    - uv sync --frozen
+    - uv run alembic upgrade head
+    - uv run pytest -q --junitxml=report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: apps/api/report.xml
+
+# Needs a runner that allows privileged Docker-in-Docker (GitLab.com's do).
+build-image:
+  stage: build
+  image: docker:27
+  services: ["docker:27-dind"]
+  variables:
+    DOCKER_TLS_CERTDIR: /certs
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker build -t "$CI_REGISTRY_IMAGE/api:$CI_COMMIT_SHA" apps/api
+    - docker push "$CI_REGISTRY_IMAGE/api:$CI_COMMIT_SHA"
+
+# Appears only when KUBECONFIG (a File variable) is set for the project.
+# HELM_VALUES is another File variable holding the production values and secrets.
+deploy:
+  stage: deploy
+  needs: [build-image, api-test, helm-lint]
+  image: { name: "alpine/helm:3.16.4", entrypoint: [""] }
+  environment: production
+  resource_group: production
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $KUBECONFIG && $HELM_VALUES
+      when: manual
+  script:
+    - >
+      helm upgrade --install devdeploy "$CHART"
+      --namespace devdeploy --create-namespace
+      -f "$HELM_VALUES"
+      --set image.repository="$CI_REGISTRY_IMAGE/api"
+      --set image.tag="$CI_COMMIT_SHA"
+      --atomic --timeout 5m
