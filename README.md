@@ -11,7 +11,7 @@ apps/web/           Next.js (TypeScript, Tailwind, App Router)
 apps/api/           FastAPI + Alembic
 infrastructure/     IaC / cluster (placeholder)
 ci/                 Build pipelines (placeholder)
-monitoring/         Observability stack (placeholder)
+monitoring/         Prometheus, alert rules and Grafana dashboard
 examples/           Sample deploy targets
 docs/               Project docs
 docker-compose.yml  Postgres + Redis
@@ -135,7 +135,7 @@ Lifecycle: `queued → building → publishing → deploying → succeeded|faile
 
 - Failed builds **retain** the last healthy release.
 - **Rollback** restores the previous release (and `kubectl set image` when kind is live).
-- Build logs appear on the project page; metrics/alerts are mock API stubs (`monitoring/` has Prom/Grafana skeletons).
+- Build logs appear on the project page; the per-project metrics/alerts there are still synthetic. Control-plane metrics are real: see `monitoring/`.
 - Terraform under `infrastructure/terraform/` — keep `AWS_MOCK_MODE=true` unless you intentionally `apply` (see that README for cost notes).
 - Sample deploy target: `examples/sample-fastapi-app` (`/`, `/health`, `/version`, Dockerfile, tests).
 

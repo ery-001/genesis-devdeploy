@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from devdeploy_api import build_engine, k8s_engine, notify, scan_engine
+from devdeploy_api import build_engine, k8s_engine, metrics, notify, scan_engine
 from devdeploy_api.config import get_settings
 from devdeploy_api.crypto_util import decrypt_secret
 from devdeploy_api.db import SessionLocal
@@ -52,6 +52,7 @@ def _set_status(db: DbSession, job: DeploymentJob, status: str, message: str) ->
     _append_log(job, message)
     db.commit()
     db.refresh(job)
+    metrics.record_job_status(job.id, status)
 
 
 def _current_release(db: DbSession, project_id: uuid.UUID) -> Release | None:
@@ -94,6 +95,7 @@ def cancel_job(db: DbSession, job: DeploymentJob) -> DeploymentJob:
     _append_log(job, "Cancelled by user")
     db.commit()
     db.refresh(job)
+    metrics.record_job_status(job.id, "cancelled")
     return job
 
 
@@ -336,6 +338,7 @@ def process_job(job_id: uuid.UUID, *, step_delay: float = 0.15) -> DeploymentJob
         db.commit()
         return job
     finally:
+        metrics.forget_job(job_id)
         db.close()
 
 
@@ -478,6 +481,7 @@ def rollback_project(db: DbSession, project_id: uuid.UUID) -> Release:
     )
     db.add(job)
     db.commit()
+    metrics.record_job_status(job.id, "rolled_back")
     return previous
 
 
