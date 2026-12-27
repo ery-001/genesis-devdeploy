@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     # Encrypt project secrets at rest (falls back to session_secret when empty).
     secrets_encryption_key: str = ""
 
+    # Prometheus: API serves /metrics; the worker serves its own port (0 disables it).
+    metrics_enabled: bool = True
+    worker_metrics_port: int = 9101
+
     # Multi-cloud / HA commercial toggles (disabled locally unless explicitly on).
     multi_cloud_enabled: bool = False
     ha_enabled: bool = False
