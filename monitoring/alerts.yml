@@ -1,0 +1,34 @@
+groups:
+  - name: devdeploy
+    rules:
+      - alert: DevDeployApiDown
+        expr: up{job="devdeploy-api"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: The DevDeploy API is not answering scrapes.
+      - alert: DevDeployDependencyDown
+        expr: min by (dependency) (devdeploy_dependency_up) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.dependency }} is unreachable from DevDeploy."
+      - alert: DevDeployHighErrorRate
+        expr: |
+          sum(rate(devdeploy_http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(devdeploy_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: More than 5% of API requests are failing.
+      - alert: DevDeployDeploymentsFailing
+        expr: sum(increase(devdeploy_deployments_total{status="failed"}[15m])) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: At least three deployments failed in the last 15 minutes.
+      - alert: DevDeployQueueBacklog
+        expr: max(devdeploy_queue_depth) > 10
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Deployment jobs are queuing faster than the worker handles them.

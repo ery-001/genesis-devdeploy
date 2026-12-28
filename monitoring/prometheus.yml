@@ -1,9 +1,15 @@
 global:
   scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
 
 scrape_configs:
+  # Both run on the host with `make api` and `make worker`.
   - job_name: devdeploy-api
     static_configs:
       - targets: ["host.docker.internal:8741"]
-    metrics_path: /metrics
-    # Control-plane Prometheus exposition can be added later; UI uses mock metrics today.
+  - job_name: devdeploy-worker
+    static_configs:
+      - targets: ["host.docker.internal:9101"]
