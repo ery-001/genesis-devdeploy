@@ -1,0 +1,71 @@
+image:
+  repository: devdeploy-api
+  tag: ""            # defaults to the chart appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+api:
+  replicas: 1
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { memory: 512Mi }
+
+worker:
+  replicas: 1
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 512Mi }
+
+service:
+  type: ClusterIP
+  port: 80
+
+# Only the API prefix is routed, so /metrics stays inside the cluster.
+ingress:
+  enabled: false
+  className: nginx
+  host: devdeploy.local
+  annotations: {}
+  tls: []
+
+# Non-secret settings, passed as environment variables.
+# Builds and deploys are mocked by default: a pod has no Docker daemon or kind CLI.
+config:
+  ENVIRONMENT: production
+  AUTH_MOCK_MODE: "false"
+  GITHUB_MOCK_MODE: "true"
+  BUILD_MOCK_MODE: "true"
+  K8S_MOCK_MODE: "true"
+  AWS_MOCK_MODE: "true"
+  PUBLIC_TUNNEL_ENABLED: "false"
+  SESSION_COOKIE_SECURE: "true"
+
+secrets:
+  # Name of an existing Secret with DATABASE_URL, REDIS_URL, SESSION_SECRET,
+  # SECRETS_ENCRYPTION_KEY and GITHUB_APP_WEBHOOK_SECRET. If empty, the chart
+  # creates one from the values below. Requires external Postgres.
+  existingSecret: ""
+  sessionSecret: ""
+  secretsEncryptionKey: ""
+  githubWebhookSecret: ""
+
+# In-cluster databases for trying things out. Use managed services in production.
+postgres:
+  enabled: true
+  image: postgres:16-alpine
+  password: ""
+  storage: 1Gi
+redis:
+  enabled: true
+  image: redis:7-alpine
+externalDatabaseUrl: ""   # used when postgres.enabled is false
+externalRedisUrl: ""      # used when redis.enabled is false
+
+metrics:
+  # Adds prometheus.io scrape annotations to the pods.
+  annotations: true
+  # Needs the Prometheus Operator CRDs.
+  podMonitor:
+    enabled: false
+    interval: 15s
+    labels: {}

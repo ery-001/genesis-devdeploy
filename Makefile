@@ -1,4 +1,4 @@
-.PHONY: up down api web worker migrate install test help
+.PHONY: up down api web worker migrate install test monitoring help
 
 COMPOSE ?= docker compose
 API_PORT ?= 8741
@@ -14,6 +14,7 @@ help:
 	@echo "  make migrate  Run Alembic migrations"
 	@echo "  make install  Install API + web dependencies"
 	@echo "  make test     Run API pytest suite"
+	@echo "  make monitoring  Start Prometheus (:9090) and Grafana (:3001)"
 
 up:
 	$(COMPOSE) up -d postgres redis
@@ -41,3 +42,5 @@ install:
 test:
 	cd apps/api && uv run pytest -q
 
+monitoring:
+	$(COMPOSE) --profile monitoring up -d prometheus grafana

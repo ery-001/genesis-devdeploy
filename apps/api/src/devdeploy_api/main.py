@@ -7,10 +7,13 @@ import threading
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from devdeploy_api import __version__
 from devdeploy_api.api.v1.router import api_router
 from devdeploy_api.config import get_settings
+from devdeploy_api.metrics import PrometheusMiddleware, register_platform_collector
 
 log = logging.getLogger(__name__)
 settings = get_settings()
@@ -57,6 +60,14 @@ app.add_middleware(
 )
 
 app.include_router(api_router, prefix=settings.api_prefix)
+
+if settings.metrics_enabled:
+    register_platform_collector()
+    app.add_middleware(PrometheusMiddleware)
+
+    @app.get("/metrics", include_in_schema=False)
+    def metrics() -> Response:
+        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/")

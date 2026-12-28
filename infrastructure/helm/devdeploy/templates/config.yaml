@@ -1,0 +1,39 @@
+{{- $name := include "devdeploy.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "devdeploy.labels" . | nindent 4 }}
+data:
+  {{- range $key, $value := .Values.config }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+{{- if .Values.secrets.existingSecret }}
+{{- if .Values.postgres.enabled }}
+{{- fail "secrets.existingSecret needs postgres.enabled=false, because the bundled Postgres reads its password from the chart's own Secret" }}
+{{- end }}
+{{- else }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels: {{- include "devdeploy.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  SESSION_SECRET: {{ required "Set secrets.sessionSecret or secrets.existingSecret" .Values.secrets.sessionSecret | quote }}
+  SECRETS_ENCRYPTION_KEY: {{ required "Set secrets.secretsEncryptionKey or secrets.existingSecret" .Values.secrets.secretsEncryptionKey | quote }}
+  GITHUB_APP_WEBHOOK_SECRET: {{ required "Set secrets.githubWebhookSecret or secrets.existingSecret" .Values.secrets.githubWebhookSecret | quote }}
+  {{- if .Values.postgres.enabled }}
+  {{- $password := required "Set postgres.password" .Values.postgres.password }}
+  POSTGRES_PASSWORD: {{ $password | quote }}
+  DATABASE_URL: {{ printf "postgresql+psycopg2://devdeploy:%s@%s-postgres:5432/devdeploy" (urlquery $password) $name | quote }}
+  {{- else }}
+  DATABASE_URL: {{ required "Set externalDatabaseUrl when postgres.enabled is false" .Values.externalDatabaseUrl | quote }}
+  {{- end }}
+  {{- if .Values.redis.enabled }}
+  REDIS_URL: {{ printf "redis://%s-redis:6379/0" $name | quote }}
+  {{- else }}
+  REDIS_URL: {{ required "Set externalRedisUrl when redis.enabled is false" .Values.externalRedisUrl | quote }}
+  {{- end }}
+{{- end }}

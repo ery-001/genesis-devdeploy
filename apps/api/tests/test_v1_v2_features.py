@@ -263,7 +263,7 @@ def test_api_key_and_audit(client: TestClient):
     assert any(a["action"] == "api_key.create" for a in audit)
 
 
-def test_preview_and_billing_stubs(client: TestClient):
+def test_preview_deploys_and_billing_stubs(client: TestClient):
     _auth(client)
     pid = _project_with_repo(client)
     preview = client.post(
@@ -271,7 +271,7 @@ def test_preview_and_billing_stubs(client: TestClient):
         json={"pr_number": 42},
     )
     assert preview.status_code == 201
-    assert preview.json()["status"] == "stub"
+    assert preview.json()["status"] == "ready"
 
     billing = client.get("/api/v1/orgs/me/billing").json()
     assert billing["plan"] == "local-free"

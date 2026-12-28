@@ -14,6 +14,7 @@ dependencies = [
     "httpx>=0.28.1",
     "itsdangerous>=2.2.0",
     "phonenumbers>=9.0.41",
+    "prometheus-client>=0.21.0",
     "psycopg2-binary>=2.9.13",
     "pydantic-settings>=2.16.0",
     "pyjwt[crypto]>=2.10.0",
