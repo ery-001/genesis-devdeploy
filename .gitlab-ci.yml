@@ -71,6 +71,7 @@ api-test:
     REDIS_URL: redis://redis:6379/0
     PUBLIC_TUNNEL_ENABLED: "false"
   script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git   # used by the checkout tests
     - cd apps/api
     - uv sync --frozen
     - uv run alembic upgrade head

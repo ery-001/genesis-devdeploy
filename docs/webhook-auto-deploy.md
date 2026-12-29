@@ -46,6 +46,8 @@ Check:
 
 On `opened` / `synchronize` / `reopened` / `ready_for_review`:
 
+Pull requests from forks are ignored: a preview runs the PR's code with your project's variables.
+
 1. API creates/updates a `PreviewEnvironment` and deploys runtime slug `{project}-pr-{n}`.
 2. Opens a GitHub **Check run** (`DevDeploy Preview`) on the PR head SHA (when the App installation token is available).
 3. On success: completes the check, posts a PR comment with the Share URL, sets preview status `ready`.

@@ -34,6 +34,13 @@ MOCK_REPOS = [
         "default_branch": "main",
     },
     {
+        "id": 1004,
+        "full_name": "mock-org/sample-flutter-app",
+        "name": "sample-flutter-app",
+        "private": False,
+        "default_branch": "main",
+    },
+    {
         "id": 1002,
         "full_name": "mock-org/billing-api",
         "name": "billing-api",
@@ -430,8 +437,15 @@ def handle_pull_request_event(
     pr_number = pr.get("number")
     if not full_name or not pr_number:
         return None
-    head_ref = (pr.get("head") or {}).get("ref") or f"pr-{pr_number}"
-    head_sha = (pr.get("head") or {}).get("sha")
+    head = pr.get("head") or {}
+    # Previews run the PR's code with this project's variables. Anyone can open a
+    # PR from a fork, so only branches of the attached repo are deployed.
+    if "repo" in head:
+        head_repo = (head["repo"] or {}).get("full_name") or ""
+        if head_repo.lower() != full_name.lower():
+            return None
+    head_ref = head.get("ref") or f"pr-{pr_number}"
+    head_sha = head.get("sha")
 
     projects = list(
         db.execute(

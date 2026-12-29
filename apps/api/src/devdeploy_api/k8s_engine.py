@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import json
 import logging
 import subprocess
 import sys
@@ -306,9 +307,9 @@ def _env_yaml(env: dict[str, str] | None) -> str:
     lines = ["          env:"]
     for key, value in env.items():
         # Values are injected from decrypted secrets; never echo in logs elsewhere.
-        safe_val = value.replace('"', '\\"')
-        lines.append(f'            - name: {key}')
-        lines.append(f'              value: "{safe_val}"')
+        # A JSON string is valid YAML, so backslashes and newlines survive.
+        lines.append(f'            - name: {json.dumps(key)}')
+        lines.append(f'              value: {json.dumps(value)}')
     return "\n".join(lines) + "\n"
 
 

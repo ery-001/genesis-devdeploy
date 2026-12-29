@@ -93,6 +93,10 @@ replicas: ${project.replicas || 1}
         <p className="font-mono text-xs uppercase tracking-[0.14em] text-muted-foreground">
           Runtime settings
         </p>
+        <p className="text-sm text-muted-foreground">
+          Flutter projects don&apos;t need a Dockerfile. Leave the path as
+          &quot;Dockerfile&quot; and DevDeploy builds the web version.
+        </p>
         <div className="grid gap-3 sm:grid-cols-2">
           {(
             [

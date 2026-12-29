@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from devdeploy_api import build_engine, k8s_engine, metrics, notify, scan_engine
+from devdeploy_api import build_engine, flutter_build, k8s_engine, metrics, notify, scan_engine
 from devdeploy_api.config import get_settings
 from devdeploy_api.crypto_util import decrypt_secret
 from devdeploy_api.db import SessionLocal
@@ -87,6 +87,26 @@ def _load_env_vars(
     return out
 
 
+def _load_dart_defines(
+    db: DbSession, project_id: uuid.UUID, environment_name: str
+) -> dict[str, str]:
+    """Compile-time values for Flutter. They ship to browsers, so secrets are left out."""
+    prefix = flutter_build.DART_DEFINE_PREFIX
+    public_keys = db.execute(
+        select(ProjectVariable.key).where(
+            ProjectVariable.project_id == project_id,
+            ProjectVariable.environment_name == environment_name,
+            ProjectVariable.is_secret.is_(False),
+        )
+    ).scalars().all()
+    values = _load_env_vars(db, project_id, environment_name)
+    return {
+        key.removeprefix(prefix): values[key]
+        for key in public_keys
+        if key.startswith(prefix) and key != prefix and key in values
+    }
+
+
 def cancel_job(db: DbSession, job: DeploymentJob) -> DeploymentJob:
     if job.status not in ACTIVE and job.status != "pending_approval":
         raise ValueError(f"Cannot cancel job in status {job.status}")
@@ -160,8 +180,19 @@ def process_job(job_id: uuid.UUID, *, step_delay: float = 0.15) -> DeploymentJob
                 git_ref=job.git_ref or "main",
                 repo_full_name=project.github_repo_full_name,
                 dockerfile_path=project.dockerfile_path or "Dockerfile",
+                commit_sha=job.commit_sha,
+                installation_id=(
+                    project.github_installation.installation_id
+                    if project.github_installation and not project.github_installation.is_mock
+                    else None
+                ),
+                container_port=project.container_port or settings.workload_container_port,
+                health_path=project.health_path or "/health",
+                dart_defines=_load_dart_defines(db, project.id, job.environment_name),
             )
         except Exception as exc:  # noqa: BLE001
+            for line in getattr(exc, "logs", []):
+                _append_log(job, line)
             _set_status(db, job, "failed", f"Build failed: {exc}")
             if prior:
                 _append_log(
@@ -183,6 +214,7 @@ def process_job(job_id: uuid.UUID, *, step_delay: float = 0.15) -> DeploymentJob
         time.sleep(step_delay)
         job.image_digest = build.digest
         job.image_tag = build.image_tag
+        job.commit_sha = job.commit_sha or build.commit_sha
         db.commit()
 
         try:

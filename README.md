@@ -1,6 +1,6 @@
 # DevDeploy
 
-**An internal developer platform that takes a GitHub repository to a running app on Kubernetes.** Connect a repo, choose your settings, and push. DevDeploy builds the image, rolls it out, checks it's healthy, and keeps the last good version live if anything fails.
+**An internal developer platform that takes a GitHub repository to a running app on Kubernetes.** Connect a repo, choose your settings, and push. DevDeploy fetches that commit, builds the image, rolls it out, checks it's healthy, and keeps the last good version live if anything fails.
 
 ![Python](https://img.shields.io/badge/Python_3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
@@ -32,9 +32,10 @@ flowchart LR
 **Deploys**
 - Manual deploys, or automatic ones when you push to the chosen branch
 - Rollback to the previous release, plus redeploy and cancel
-- Preview environments for pull requests
+- Preview environments for pull requests from the same repository (not forks)
 - Per-app port, health check path, CPU, memory and replicas, set in the dashboard or in `devdeploy.yaml`
 - Live build logs and deployment history
+- Flutter projects built for the web without a Dockerfile ([guide](docs/flutter.md))
 
 **Security and teams**
 - Four roles, enforced by the API: owner, admin, developer and viewer
@@ -101,7 +102,7 @@ make test         # API tests, which need Postgres and Redis running
 make monitoring   # Prometheus on :9090, Grafana on :3001
 ```
 
-The 35 API tests cover rollback, failed builds, webhooks, roles and metrics. Two of them need Docker and kind, and are skipped without them.
+The 49 API tests cover rollback, failed builds, repo checkout, Flutter builds, webhooks, roles and metrics. Two of them need Docker and kind, and are skipped without them.
 
 ## Current limits
 
@@ -109,6 +110,7 @@ The 35 API tests cover rollback, failed builds, webhooks, roles and metrics. Two
 - **The Helm chart runs the platform, not its builds.** Inside a cluster, builds and deploys use mock mode, and the web app isn't in the chart yet.
 - **Per-project charts use sample data.** The platform's own Prometheus metrics are real.
 - **Email isn't sent.** Notifications are logged, or posted to a webhook you choose.
+- **Flutter means Flutter web.** DevDeploy hosts web apps; it doesn't build or publish Android and iOS apps.
 - **Not built yet:** billing, managed databases, buildpacks, autoscaling, tracing, multi-cloud and high availability. The settings page lists them as placeholders.
 
 ## What's in the repo
@@ -120,12 +122,13 @@ The 35 API tests cover rollback, failed builds, webhooks, roles and metrics. Two
 | [`apps/cli`](apps/cli) | Command-line tool |
 | [`infrastructure`](infrastructure) | Helm chart, kind cluster config and Terraform |
 | [`monitoring`](monitoring) | Prometheus, alert rules and Grafana dashboard |
-| [`examples`](examples) | Sample app to deploy |
+| [`examples`](examples) | FastAPI and Flutter sample apps |
 | [`docs`](docs) | Setup guides |
 
 ## Guides
 
 - [Real Docker and Kubernetes setup](docs/real-infra.md)
+- [Deploy a Flutter project](docs/flutter.md)
 - [Connect a real GitHub App](docs/github-app.md)
 - [Sign-in and OAuth providers](docs/auth.md)
 - [Deploy automatically on push](docs/webhook-auto-deploy.md)

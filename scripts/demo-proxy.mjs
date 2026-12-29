@@ -56,6 +56,7 @@ function resolveTarget(pathname) {
       base: `http://127.0.0.1:${port}`,
       path: rest,
       label: `app:${slug}`,
+      prefix: `/apps/${appMatch[1]}`,
     };
   }
   if (pathname === "/api" || pathname.startsWith("/api/")) {
@@ -64,12 +65,15 @@ function resolveTarget(pathname) {
   return { base: WEB_TARGET, path: pathname, label: "web" };
 }
 
-function forwardHeaders(req) {
+function forwardHeaders(req, prefix) {
   const headers = { ...req.headers };
   const host = req.headers.host || `127.0.0.1:${PROXY_PORT}`;
   delete headers.host;
   headers["x-forwarded-host"] = host;
   headers["x-forwarded-proto"] = "https";
+  // Lets apps build links that work under /apps/{slug}/; never trust the client's.
+  delete headers["x-forwarded-prefix"];
+  if (prefix) headers["x-forwarded-prefix"] = prefix;
   if (req.socket?.remoteAddress) {
     const prior = headers["x-forwarded-for"];
     headers["x-forwarded-for"] = prior
@@ -97,7 +101,7 @@ function proxyHttp(req, res) {
       path: target.pathname + target.search,
       method: req.method,
       headers: {
-        ...forwardHeaders(req),
+        ...forwardHeaders(req, resolved.prefix),
         host: target.host,
       },
     },
@@ -128,7 +132,7 @@ function proxyUpgrade(req, socket, head) {
   const port = Number(target.port || 80);
 
   const upstream = net.connect(port, target.hostname, () => {
-    const headers = forwardHeaders(req);
+    const headers = forwardHeaders(req, resolved.prefix);
     headers.host = target.host;
     const lines = [
       `${req.method} ${target.pathname}${target.search} HTTP/${req.httpVersion}`,

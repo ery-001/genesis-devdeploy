@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     # Prefer real Docker/kind when available; set *_MOCK_MODE=true to force mocks.
     build_mock_mode: bool = False
     k8s_mock_mode: bool = False
+    # Build this folder instead of the attached repo (local debugging only).
+    build_context_dir: str = ""
+    # A first Flutter build downloads the SDK, so allow plenty of time.
+    build_timeout_seconds: int = 1800
     aws_mock_mode: bool = True  # never spend AWS $ unless explicitly disabled
     aws_region: str = "us-east-1"
     ecr_registry: str = ""

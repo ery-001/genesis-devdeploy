@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 import secrets
 import shutil
 import subprocess
@@ -13,23 +12,11 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from devdeploy_api import flutter_build
 from devdeploy_api.config import Settings
+from devdeploy_api.source_engine import checkout_source
 
 log = logging.getLogger(__name__)
-
-def _find_sample_app() -> Path:
-    env = os.environ.get("BUILD_CONTEXT_DIR", "").strip()
-    if env and Path(env).is_dir():
-        return Path(env)
-    here = Path(__file__).resolve()
-    for parent in [here, *here.parents]:
-        candidate = parent / "examples" / "sample-fastapi-app"
-        if candidate.is_dir():
-            return candidate
-    # Workspace default when running from /workspace/apps/api
-    fallback = Path("/workspace/examples/sample-fastapi-app")
-    return fallback
-
 
 @dataclass
 class BuildResult:
@@ -37,7 +24,15 @@ class BuildResult:
     image_tag: str
     logs: list[str] = field(default_factory=list)
     mocked: bool = False
-    context_path: str | None = None
+    commit_sha: str | None = None
+
+
+class BuildError(RuntimeError):
+    """A failed build, carrying the output needed to see why."""
+
+    def __init__(self, message: str, logs: list[str]) -> None:
+        super().__init__(message)
+        self.logs = logs
 
 
 def docker_available() -> bool:
@@ -63,32 +58,71 @@ def effective_build_mock(settings: Settings) -> bool:
     return False
 
 
-def resolve_build_context(repo_full_name: str | None, dockerfile_path: str | None) -> Path:
-    """Prefer the in-repo sample app for mock/sample targets; else BUILD_CONTEXT_DIR."""
-    sample = _find_sample_app()
-    name = (repo_full_name or "").lower()
-    if "sample-fastapi-app" in name or not name or name.startswith("mock-org/"):
-        if sample.is_dir():
-            return sample
+def resolve_dockerfile(
+    context: Path,
+    dockerfile: str,
+    *,
+    generated_dir: Path,
+    container_port: int,
+    health_path: str,
+    logs: list[str],
+) -> tuple[Path, bool]:
+    """Return (Dockerfile, generated?): the repo's own, or one made for Flutter."""
+    root = context.resolve()
+    path = (root / dockerfile).resolve()
+    if not path.is_relative_to(root):
+        raise RuntimeError(f"Dockerfile path is outside the repository: {dockerfile}")
+    if path.is_file():
+        logs.append(f"Dockerfile: {dockerfile}")
+        return path, False
 
-    if sample.is_dir():
-        return sample
-    raise FileNotFoundError(
-        "No build context found. Set BUILD_CONTEXT_DIR or use examples/sample-fastapi-app."
+    # Only the default path falls back, so a mistyped custom path is still reported.
+    if dockerfile == "Dockerfile" and flutter_build.is_flutter_project(root):
+        version = flutter_build.flutter_version(root)
+        logs.append(f"Flutter project without a Dockerfile: building for web (Flutter {version})")
+        generated = generated_dir / "Dockerfile"
+        generated.write_text(
+            flutter_build.render_dockerfile(
+                version=version, port=container_port, health_path=health_path
+            ),
+            encoding="utf-8",
+        )
+        return generated, True
+
+    raise RuntimeError(
+        f"No Dockerfile at '{dockerfile}', and this isn't a Flutter project. "
+        "Add a Dockerfile or correct the path in Runtime settings."
     )
 
 
-def _run(cmd: list[str], *, cwd: Path | None = None) -> tuple[int, str]:
+def _run(
+    cmd: list[str], *, cwd: Path | None = None, timeout: int = 600
+) -> tuple[int, str]:
     proc = subprocess.run(
         cmd,
         cwd=str(cwd) if cwd else None,
         capture_output=True,
         text=True,
-        timeout=600,
+        errors="replace",
+        timeout=timeout,
         check=False,
     )
     out = (proc.stdout or "") + (proc.stderr or "")
     return proc.returncode, out
+
+
+def _docker_build(args: list[str], *, context: Path, timeout: int, logs: list[str]) -> None:
+    # Prefer buildx; use plain docker build only where buildx isn't installed.
+    has_buildx = _run(["docker", "buildx", "version"], timeout=30)[0] == 0
+    base = ["docker", "buildx", "build", "--load"] if has_buildx else ["docker", "build"]
+    logs.append(f"$ {' '.join(base)} .")
+    try:
+        code, out = _run([*base, *args, "."], cwd=context, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Docker build timed out after {timeout}s") from exc
+    logs.extend(out.splitlines()[-80 if code == 0 else -200 :])
+    if code != 0:
+        raise RuntimeError(f"Docker build failed (exit {code}); see build logs")
 
 
 def _mock_digest(slug: str, job_id: str, git_ref: str) -> str:
@@ -104,6 +138,11 @@ def build_and_publish(
     git_ref: str,
     repo_full_name: str | None,
     dockerfile_path: str | None = "Dockerfile",
+    commit_sha: str | None = None,
+    installation_id: int | None = None,
+    container_port: int = 8000,
+    health_path: str = "/health",
+    dart_defines: dict[str, str] | None = None,
 ) -> BuildResult:
     """Build an image and return an immutable digest.
 
@@ -139,39 +178,39 @@ def build_and_publish(
             "Start the daemon (dockerd) or set BUILD_MOCK_MODE=true."
         )
 
-    context = resolve_build_context(repo_full_name, dockerfile)
     logs.append("Using real Docker/BuildKit")
-    logs.append(f"Dockerfile: {dockerfile}")
-    logs.append(f"Context: {context}")
-    logs.append(f"Repo: {repo_full_name} ref={git_ref}")
-
-    # Prefer buildx for provenance/digest; fall back to docker build.
-    build_cmds = [
-        [
-            "docker",
-            "buildx",
-            "build",
-            "--load",
-            "-f",
-            dockerfile,
-            "-t",
-            tag_local,
-            "--progress=plain",
-            ".",
-        ],
-        ["docker", "build", "-f", dockerfile, "-t", tag_local, "--progress=plain", "."],
-    ]
-    built = False
-    for cmd in build_cmds:
-        code, out = _run(cmd, cwd=context)
-        logs.append(f"$ {' '.join(cmd)}")
-        logs.extend(out.splitlines()[-80:] if out else [])
-        if code == 0:
-            built = True
-            break
-        logs.append(f"Build command failed (exit {code}); trying fallback…" if cmd is build_cmds[0] else f"Build failed (exit {code})")
-    if not built:
-        raise RuntimeError("Docker build failed — see build logs")
+    try:
+        with (
+            checkout_source(
+                settings,
+                repo_full_name=repo_full_name,
+                git_ref=git_ref,
+                commit_sha=commit_sha,
+                installation_id=installation_id,
+                logs=logs,
+            ) as source,
+            tempfile.TemporaryDirectory(prefix="devdeploy-build-") as generated_dir,
+        ):
+            dockerfile_file, generated = resolve_dockerfile(
+                source.path,
+                dockerfile,
+                generated_dir=Path(generated_dir),
+                container_port=container_port,
+                health_path=health_path,
+                logs=logs,
+            )
+            args = ["-f", str(dockerfile_file), "-t", tag_local, "--progress=plain"]
+            if generated:
+                encoded = flutter_build.encode_defines(dart_defines)
+                args += ["--build-arg", f"DART_DEFINES_B64={encoded}"]
+                if dart_defines:
+                    logs.append(f"Dart defines: {', '.join(sorted(dart_defines))}")
+            _docker_build(
+                args, context=source.path, timeout=settings.build_timeout_seconds, logs=logs
+            )
+            built_sha = source.commit_sha
+    except Exception as exc:
+        raise BuildError(str(exc), logs) from exc
 
     # Immutable digest from image inspect
     code, out = _run(["docker", "image", "inspect", tag_local, "--format", "{{json .RepoDigests}}"])
@@ -231,7 +270,7 @@ def build_and_publish(
         image_tag=publish_tag,
         logs=logs,
         mocked=False,
-        context_path=str(context),
+        commit_sha=built_sha,
     )
 
 

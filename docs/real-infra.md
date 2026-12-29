@@ -13,7 +13,10 @@ DevDeploy prefers **real** builds and local Kubernetes when tools are available.
 | `LOCAL_REGISTRY` | `127.0.0.1:5001` | Optional local registry push after build (use `127.0.0.1` on Windows to avoid `::1` timeouts). |
 | `KIND_CLUSTER_NAME` | `devdeploy` | Cluster used by `kind load` + kubectl context `kind-devdeploy`. |
 | `K8S_INGRESS_HOST_PORT` | `8088` | Host port mapped to kind ingress (see kind config). |
-| `BUILD_CONTEXT_DIR` | _(auto)_ | Override Docker build context (defaults to `examples/sample-fastapi-app`). |
+| `BUILD_CONTEXT_DIR` | _(empty)_ | Build this folder for every project instead of the attached repo. Local debugging only. |
+| `BUILD_TIMEOUT_SECONDS` | `1800` | Longest a Docker build may run. |
+
+Builds fetch the attached GitHub repo at the exact commit being deployed, so the API and worker need `git` on PATH. Private repos use the GitHub App's installation token. Mock repos (`mock-org/...`) build the matching folder in `examples/`, or the FastAPI sample if there is none.
 
 ## One-time local setup
 

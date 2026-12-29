@@ -61,7 +61,8 @@ def cmd_deploy(args: argparse.Namespace) -> int:
             "Content-Type": "application/json",
         },
         json={"environment": args.environment},
-        timeout=300.0,
+        # The API answers when the deploy ends; first builds can take many minutes.
+        timeout=httpx.Timeout(15.0, read=None),
     )
     if r.status_code not in (200, 201):
         print(f"Deploy failed: {r.status_code} {r.text}")
@@ -72,6 +73,9 @@ def cmd_deploy(args: argparse.Namespace) -> int:
         print(f"app_url={job['app_url']}")
     if job.get("public_url"):
         print(f"public_url={job['public_url']}")
+    if job.get("status") in ("failed", "cancelled"):
+        print(job.get("message") or "Deploy did not succeed")
+        return 1
     return 0
 
 

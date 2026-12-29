@@ -1,0 +1,14 @@
+name: sample_flutter_app
+description: Minimal Flutter app that DevDeploy builds for the web without a Dockerfile.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

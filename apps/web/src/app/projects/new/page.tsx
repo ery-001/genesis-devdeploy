@@ -68,8 +68,8 @@ export default function NewProjectPage() {
             Create a project
           </h1>
           <p className="mt-2 text-muted-foreground">
-            Start with a name. Repo attach, Dockerfile path, and deploy come in
-            later milestones.
+            Start with a name. Next you&apos;ll connect a repo with a Dockerfile,
+            or a Flutter project, and deploy it.
           </p>
         </div>
 
