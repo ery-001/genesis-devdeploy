@@ -308,7 +308,7 @@ export function GitHubPanel({
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
               Repo access uses a GitHub App installation — separate from user
-              sign-in. Signing in with Google, email, phone, Apple, or Microsoft
+              sign-in. Signing in with Google, email, or phone
               does not grant repository access; install or connect this GitHub
               App to list and attach repos.
               {config?.mock_mode

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Form, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session as DbSession
 
@@ -324,28 +324,6 @@ def oauth_callback_get(
     state: str | None = Query(default=None),
     error: str | None = Query(default=None),
 ) -> RedirectResponse:
-    return _finish_oauth_callback(
-        provider=provider,
-        code=code,
-        state=state,
-        error=error,
-        db=db,
-        settings=settings,
-        request=request,
-    )
-
-
-@router.post("/oauth/{provider}/callback")
-def oauth_callback_post(
-    provider: str,
-    request: Request,
-    db: DbSession = Depends(get_db),
-    settings: Settings = Depends(get_settings),
-    code: str | None = Form(default=None),
-    state: str | None = Form(default=None),
-    error: str | None = Form(default=None),
-) -> RedirectResponse:
-    """Apple Sign In uses response_mode=form_post."""
     return _finish_oauth_callback(
         provider=provider,
         code=code,

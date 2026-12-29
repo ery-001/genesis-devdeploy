@@ -11,7 +11,6 @@ from typing import Any
 from urllib.parse import urlencode
 
 import httpx
-import jwt
 from fastapi import HTTPException
 
 from devdeploy_api.auth_service import OAUTH_PROVIDERS
@@ -45,13 +44,6 @@ def provider_credentials(settings: Settings, provider: str) -> tuple[str, str]:
         return github_oauth_client_id(settings), github_oauth_client_secret(settings)
     if provider == "google":
         return settings.google_client_id.strip(), settings.google_client_secret.strip()
-    if provider == "apple":
-        return settings.apple_client_id.strip(), settings.apple_client_secret.strip()
-    if provider == "microsoft":
-        return (
-            settings.microsoft_client_id.strip(),
-            settings.microsoft_client_secret.strip(),
-        )
     return "", ""
 
 
@@ -122,33 +114,6 @@ def build_authorize_url(
             }
         )
         return f"https://accounts.google.com/o/oauth2/v2/auth?{qs}"
-
-    if provider == "microsoft":
-        tenant = (settings.microsoft_tenant_id or "common").strip() or "common"
-        qs = urlencode(
-            {
-                "client_id": client_id,
-                "response_type": "code",
-                "redirect_uri": redirect_uri,
-                "response_mode": "query",
-                "scope": "openid profile email User.Read",
-                "state": state,
-            }
-        )
-        return f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize?{qs}"
-
-    if provider == "apple":
-        qs = urlencode(
-            {
-                "client_id": client_id,
-                "redirect_uri": redirect_uri,
-                "response_type": "code",
-                "response_mode": "form_post",
-                "scope": "name email",
-                "state": state,
-            }
-        )
-        return f"https://appleid.apple.com/auth/authorize?{qs}"
 
     raise HTTPException(status_code=400, detail="Unsupported OAuth provider")
 
@@ -227,17 +192,14 @@ def exchange_code_for_profile(
                 if emails_res.status_code < 400:
                     emails = emails_res.json()
                     if isinstance(emails, list):
-                        primary = next(
-                            (
-                                e
-                                for e in emails
-                                if isinstance(e, dict) and e.get("primary") and e.get("email")
-                            ),
-                            None,
-                        )
-                        email = (primary or next((e for e in emails if isinstance(e, dict)), {})).get(
-                            "email"
-                        )
+                        # Accounts are linked by email, so only trust verified ones.
+                        verified = [
+                            e
+                            for e in emails
+                            if isinstance(e, dict) and e.get("verified") and e.get("email")
+                        ]
+                        verified.sort(key=lambda e: not e.get("primary"))
+                        email = verified[0]["email"] if verified else None
             subject = str(user.get("id") or "")
             if not subject:
                 raise HTTPException(status_code=400, detail="GitHub profile missing id")
@@ -276,77 +238,10 @@ def exchange_code_for_profile(
                 raise HTTPException(status_code=400, detail="Google profile missing sub")
             return {
                 "subject": subject,
-                "email": info.get("email"),
+                # Accounts are linked by email, so only trust verified ones.
+                "email": info.get("email") if info.get("email_verified") is True else None,
                 "display_name": info.get("name"),
                 "avatar_url": info.get("picture"),
-            }
-
-        if provider == "microsoft":
-            tenant = (settings.microsoft_tenant_id or "common").strip() or "common"
-            token_res = client.post(
-                f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token",
-                data={
-                    "client_id": client_id,
-                    "client_secret": client_secret,
-                    "code": code,
-                    "redirect_uri": redirect_uri,
-                    "grant_type": "authorization_code",
-                },
-            )
-            if token_res.status_code >= 400:
-                _raise_oauth_http(provider, token_res)
-            access_token = token_res.json().get("access_token")
-            if not access_token:
-                raise HTTPException(
-                    status_code=400, detail="Microsoft did not return an access token"
-                )
-            me_res = client.get(
-                "https://graph.microsoft.com/v1.0/me",
-                headers={"Authorization": f"Bearer {access_token}"},
-            )
-            if me_res.status_code >= 400:
-                _raise_oauth_http(provider, me_res)
-            me = me_res.json()
-            subject = str(me.get("id") or "")
-            if not subject:
-                raise HTTPException(status_code=400, detail="Microsoft profile missing id")
-            return {
-                "subject": subject,
-                "email": me.get("mail") or me.get("userPrincipalName"),
-                "display_name": me.get("displayName"),
-                "avatar_url": None,
-            }
-
-        if provider == "apple":
-            token_res = client.post(
-                "https://appleid.apple.com/auth/token",
-                data={
-                    "client_id": client_id,
-                    "client_secret": client_secret,
-                    "code": code,
-                    "grant_type": "authorization_code",
-                    "redirect_uri": redirect_uri,
-                },
-            )
-            if token_res.status_code >= 400:
-                _raise_oauth_http(provider, token_res)
-            id_token = token_res.json().get("id_token")
-            if not id_token:
-                raise HTTPException(status_code=400, detail="Apple did not return an id_token")
-            # Apple signs id_token; for local login we decode claims without
-            # remote JWKS verification (secret already authenticated the code).
-            claims = jwt.decode(
-                id_token,
-                options={"verify_signature": False, "verify_aud": False},
-            )
-            subject = str(claims.get("sub") or "")
-            if not subject:
-                raise HTTPException(status_code=400, detail="Apple id_token missing sub")
-            return {
-                "subject": subject,
-                "email": claims.get("email"),
-                "display_name": None,
-                "avatar_url": None,
             }
 
     raise HTTPException(status_code=400, detail="Unsupported OAuth provider")

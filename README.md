@@ -102,7 +102,7 @@ make test         # API tests, which need Postgres and Redis running
 make monitoring   # Prometheus on :9090, Grafana on :3001
 ```
 
-The 49 API tests cover rollback, failed builds, repo checkout, Flutter builds, webhooks, roles and metrics. Two of them need Docker and kind, and are skipped without them.
+The 53 API tests cover rollback, failed builds, repo checkout, Flutter builds, webhooks, roles and metrics. Two of them need Docker and kind, and are skipped without them.
 
 ## Current limits
 

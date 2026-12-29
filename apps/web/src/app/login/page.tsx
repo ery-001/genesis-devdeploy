@@ -8,7 +8,7 @@ export default function LoginPage() {
   return (
     <AuthShell
       title="Sign in"
-      subtitle="Use Google, GitHub, Apple, Microsoft, email, or phone — then land in your control plane."
+      subtitle="Use Google, GitHub, email, or phone — then land in your control plane."
       footer={
         <>
           GitHub App repository install is separate from sign-in and lands in a later milestone.{" "}

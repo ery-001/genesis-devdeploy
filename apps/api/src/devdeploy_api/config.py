@@ -41,11 +41,6 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     github_client_id: str = ""
     github_client_secret: str = ""
-    apple_client_id: str = ""
-    apple_client_secret: str = ""
-    microsoft_client_id: str = ""
-    microsoft_client_secret: str = ""
-    microsoft_tenant_id: str = "common"
 
     # GitHub App (repo authorization) — separate from user sign-in
     # When credentials are missing, github_mock_mode stays on for local demos.

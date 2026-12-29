@@ -23,7 +23,7 @@ from devdeploy_api.security import (
     verify_password,
 )
 
-OAUTH_PROVIDERS = ("google", "github", "apple", "microsoft")
+OAUTH_PROVIDERS = ("google", "github")
 
 
 def normalize_phone(raw: str) -> str:

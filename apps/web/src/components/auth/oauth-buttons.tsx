@@ -6,11 +6,9 @@ import { oauthStartUrl, type OAuthProviderStatus } from "@/lib/api";
 const PROVIDER_LABELS: Record<string, string> = {
   google: "Google",
   github: "GitHub",
-  apple: "Apple",
-  microsoft: "Microsoft",
 };
 
-const DEFAULT_PROVIDERS = ["github", "google", "apple", "microsoft"] as const;
+const DEFAULT_PROVIDERS = ["github", "google"] as const;
 
 export function OAuthButtons({
   mockMode,
