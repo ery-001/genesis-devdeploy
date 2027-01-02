@@ -117,7 +117,7 @@ class PlatformCollector(Collector):
             yield jobs
             yield GaugeMetricFamily(
                 "devdeploy_current_releases",
-                "Projects that currently have a live release.",
+                "Live releases across all environments and previews.",
                 value=healthy,
             )
             up.add_metric(["postgres"], 1)

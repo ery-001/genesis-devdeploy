@@ -47,6 +47,17 @@ def require_org_role(
     return membership
 
 
+def has_other_approver(db: DbSession, user: User, organization_id: uuid.UUID) -> bool:
+    """Whether someone besides this user could approve a deploy."""
+    return db.execute(
+        select(OrganizationMember.id)
+        .where(OrganizationMember.organization_id == organization_id)
+        .where(OrganizationMember.user_id != user.id)
+        .where(OrganizationMember.role.in_(("admin", "owner")))
+        .limit(1)
+    ).first() is not None
+
+
 def require_project_role(
     db: DbSession,
     user: User,

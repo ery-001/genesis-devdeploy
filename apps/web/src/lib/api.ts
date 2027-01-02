@@ -209,6 +209,8 @@ export type Release = {
   image_tag: string | null;
   app_url: string | null;
   public_url?: string | null;
+  environment_name: string;
+  runtime_slug: string;
   status: string;
   is_current: boolean;
   created_at: string;
@@ -473,11 +475,11 @@ export function listReleases(projectId: string) {
   return api<Release[]>(`/api/v1/projects/${projectId}/releases`);
 }
 
-export function rollbackProject(projectId: string) {
-  return api<Release>(`/api/v1/projects/${projectId}/rollback`, {
-    method: "POST",
-    body: "{}",
-  });
+export function rollbackProject(projectId: string, environment: string) {
+  return api<Release>(
+    `/api/v1/projects/${projectId}/rollback?environment=${encodeURIComponent(environment)}`,
+    { method: "POST", body: "{}" },
+  );
 }
 
 export function fetchProjectMetrics(projectId: string) {

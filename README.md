@@ -31,7 +31,8 @@ flowchart LR
 
 **Deploys**
 - Manual deploys, or automatic ones when you push to the chosen branch
-- Rollback to the previous release, plus redeploy and cancel
+- Separate running apps for development, staging and production, so deploying one never replaces another
+- Rollback to the previous release of the environment you choose, plus redeploy and cancel
 - Preview environments for pull requests from the same repository (not forks)
 - Per-app port, health check path, CPU, memory and replicas, set in the dashboard or in `devdeploy.yaml`
 - Live build logs and deployment history
@@ -39,7 +40,7 @@ flowchart LR
 
 **Security and teams**
 - Four roles, enforced by the API: owner, admin, developer and viewer
-- Approvals before production deploys
+- Approvals before production deploys, on by default. Another admin or owner has to approve; if there is nobody else, you can approve your own and the audit log records it
 - Signed GitHub webhooks, with repeated deliveries ignored
 - Project secrets encrypted at rest, and an audit log
 - Image scanning with Trivy, when it's installed
@@ -102,12 +103,13 @@ make test         # API tests, which need Postgres and Redis running
 make monitoring   # Prometheus on :9090, Grafana on :3001
 ```
 
-The 53 API tests cover rollback, failed builds, repo checkout, Flutter builds, webhooks, roles and metrics. Two of them need Docker and kind, and are skipped without them.
+The 63 API tests cover rollback, environment separation, approvals, failed builds, repo checkout, Flutter builds, webhooks, roles and metrics. Two of them need Docker and kind, and are skipped without them.
 
 ## Current limits
 
 - **Local clusters only.** Real deploys run on kind. AWS is mocked, and the Terraform covers a starter VPC and ECR registry, not EKS.
 - **The Helm chart runs the platform, not its builds.** Inside a cluster, builds and deploys use mock mode, and the web app isn't in the chart yet.
+- **Approvals cover a branch, not a commit.** A manual deploy builds the newest commit at the time it is approved.
 - **Per-project charts use sample data.** The platform's own Prometheus metrics are real.
 - **Email isn't sent.** Notifications are logged, or posted to a webhook you choose.
 - **Flutter means Flutter web.** DevDeploy hosts web apps; it doesn't build or publish Android and iOS apps.

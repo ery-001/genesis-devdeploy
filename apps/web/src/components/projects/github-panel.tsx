@@ -285,8 +285,8 @@ export function GitHubPanel({
     setBusy(true);
     setError(null);
     try {
-      const release = await rollbackProject(project.id);
-      setInfo(`Rolled back to ${release.image_digest.slice(0, 19)}…`);
+      const release = await rollbackProject(project.id, environment);
+      setInfo(`Rolled ${environment} back to ${release.image_digest.slice(0, 19)}…`);
       refreshDeployments();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Rollback failed");
@@ -601,8 +601,11 @@ export function GitHubPanel({
             variant="outline"
             disabled={
               busy ||
-              releases.filter((r) => r.is_current || r.status === "superseded")
-                .length < 2
+              releases.filter(
+                (r) =>
+                  r.environment_name === environment &&
+                  (r.is_current || r.status === "superseded"),
+              ).length < 2
             }
             onClick={onRollback}
             className="h-10"
@@ -653,7 +656,7 @@ export function GitHubPanel({
                     {r.image_digest.slice(0, 19)}…
                   </span>
                   <span className="font-mono text-[11px] uppercase">
-                    {r.is_current ? "current · " : ""}
+                    {r.environment_name} · {r.is_current ? "current · " : ""}
                     {r.status}
                   </span>
                 </div>

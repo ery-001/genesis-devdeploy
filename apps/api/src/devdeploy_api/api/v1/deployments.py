@@ -21,8 +21,8 @@ from devdeploy_api.config import get_settings
 from devdeploy_api.db import SessionLocal
 from devdeploy_api.deps import get_current_user, get_db
 from devdeploy_api.models import DeploymentApproval, DeploymentJob, Release, User
-from devdeploy_api.project_service import get_project_for_user
-from devdeploy_api.rbac import require_project_role
+from devdeploy_api.project_service import get_environment, get_project_for_user
+from devdeploy_api.rbac import has_other_approver, require_project_role
 from devdeploy_api.schemas import (
     AlertOut,
     ApprovalDecide,
@@ -34,6 +34,7 @@ from devdeploy_api.schemas import (
     MetricsOut,
     ReleaseOut,
 )
+from devdeploy_api.workloads import environment_workload
 
 router = APIRouter(tags=["deployments"])
 
@@ -189,13 +190,16 @@ def list_releases(
 @router.post("/projects/{project_id}/rollback", response_model=ReleaseOut)
 def rollback(
     project_id: UUID,
+    environment: str = Query(default="development", max_length=64),
     db: DbSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> ReleaseOut:
     project = get_project_for_user(db, user, project_id)
     require_project_role(db, user, project, "developer")
+    # No approval here: it returns to a version that was already live.
+    env = get_environment(db, project, environment)
     try:
-        release = pipeline.rollback_project(db, project_id)
+        release = pipeline.rollback_project(db, project_id, env.name)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     write_audit(
@@ -205,6 +209,7 @@ def rollback(
         action="deployment.rollback",
         resource_type="release",
         resource_id=str(release.id),
+        detail=env.name,
         commit=True,
     )
     return ReleaseOut.model_validate(release)
@@ -213,23 +218,17 @@ def rollback(
 @router.post("/projects/{project_id}/access/restore", response_model=ReleaseOut)
 def restore_access(
     project_id: UUID,
+    environment: str = Query(default="development", max_length=64),
     db: DbSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> ReleaseOut:
     """Re-attach local port-forward + public tunnel without a full redeploy."""
-    get_project_for_user(db, user, project_id)
+    project = get_project_for_user(db, user, project_id)
+    env = get_environment(db, project, environment)
     try:
-        restore_project_access(db, project_id)
+        release = restore_project_access(db, project_id, env.name)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    release = db.execute(
-        select(Release)
-        .where(Release.project_id == project_id)
-        .where(Release.is_current.is_(True))
-        .limit(1)
-    ).scalar_one_or_none()
-    if release is None:
-        raise HTTPException(status_code=404, detail="No current release")
     return ReleaseOut.model_validate(release)
 
 
@@ -248,6 +247,8 @@ def project_metrics(
         select(Release)
         .where(Release.project_id == project_id)
         .where(Release.is_current.is_(True))
+        .where(Release.environment_name != "preview")
+        .order_by(Release.created_at.desc())
         .limit(1)
     ).scalar_one_or_none()
     if current and current.created_at:
@@ -323,13 +324,17 @@ def project_alerts(
 @router.get("/projects/{project_id}/logs", response_model=LogLineOut)
 def project_logs(
     project_id: UUID,
+    environment: str = Query(default="development", max_length=64),
     tail: int = Query(default=200, ge=10, le=2000),
     db: DbSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> LogLineOut:
     project = get_project_for_user(db, user, project_id)
+    env = get_environment(db, project, environment)
     lines, source = k8s_engine.fetch_pod_logs(
-        get_settings(), project_slug=project.slug, tail=tail
+        get_settings(),
+        project_slug=environment_workload(project.slug, env.name),
+        tail=tail,
     )
     return LogLineOut(lines=lines, source=source, truncated=len(lines) >= tail)
 
@@ -381,12 +386,27 @@ def approve_deployment(
     ).scalar_one_or_none()
     if approval is None or approval.status != "pending":
         raise HTTPException(status_code=400, detail="No pending approval")
+    self_approved = approval.requested_by_user_id == user.id
+    if self_approved and has_other_approver(db, user, project.organization_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Another admin or owner must approve a deployment you requested",
+        )
     approval.status = "approved"
     approval.decided_by_user_id = user.id
     approval.decided_at = datetime.now(UTC)
     approval.note = body.note if body else None
     job.status = "queued"
     job.message = "Approved — queued for pipeline"
+    write_audit(
+        db,
+        organization_id=project.organization_id,
+        actor=user,
+        action="deployment.approve",
+        resource_type="deployment",
+        resource_id=str(job.id),
+        detail="Self-approved: no other approver in the organization" if self_approved else None,
+    )
     db.commit()
     pipeline.queue_job_id(job.id)
     if process:
@@ -425,6 +445,14 @@ def reject_deployment(
     approval.note = body.note if body else None
     job.status = "failed"
     job.message = "Rejected by approver"
+    write_audit(
+        db,
+        organization_id=project.organization_id,
+        actor=user,
+        action="deployment.reject",
+        resource_type="deployment",
+        resource_id=str(job.id),
+    )
     db.commit()
     db.refresh(job)
     return DeploymentJobOut.model_validate(job)

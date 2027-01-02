@@ -17,6 +17,7 @@ from devdeploy_api.k8s_engine import (
     kubectl_available,
 )
 from devdeploy_api.models import DeploymentJob, Project, Release
+from devdeploy_api.workloads import environment_workload
 
 log = logging.getLogger(__name__)
 
@@ -44,9 +45,10 @@ def _apply_access(
 def restore_project_access(
     db: DbSession,
     project_id: uuid.UUID,
+    environment_name: str = "development",
     settings: Settings | None = None,
-) -> AccessResult:
-    """Restore port-forward + tunnel for a project's current healthy release."""
+) -> Release:
+    """Restore port-forward + tunnel for an environment's current healthy release."""
     settings = settings or get_settings()
     project = db.get(Project, project_id)
     if project is None:
@@ -54,18 +56,19 @@ def restore_project_access(
     release = db.execute(
         select(Release)
         .where(Release.project_id == project_id)
+        .where(Release.runtime_slug == environment_workload(project.slug, environment_name))
         .where(Release.is_current.is_(True))
         .where(Release.status == "healthy")
         .limit(1)
     ).scalar_one_or_none()
     if release is None:
-        raise ValueError("No current healthy release to restore")
+        raise ValueError(f"No current healthy {environment_name} release to restore")
 
-    access = ensure_app_access(settings, project_slug=project.slug)
+    access = ensure_app_access(settings, project_slug=release.runtime_slug)
     _apply_access(db, release=release, access=access, settings=settings)
     db.commit()
     db.refresh(release)
-    return access
+    return release
 
 
 def restore_current_releases(settings: Settings | None = None) -> list[str]:
@@ -82,12 +85,11 @@ def restore_current_releases(settings: Settings | None = None) -> list[str]:
     db = SessionLocal()
     try:
         rows = db.execute(
-            select(Release, Project)
-            .join(Project, Project.id == Release.project_id)
+            select(Release)
             .where(Release.is_current.is_(True))
             .where(Release.status == "healthy")
             .order_by(Release.created_at.desc())
-        ).all()
+        ).scalars().all()
         if not rows:
             summary.append("No current healthy releases to restore")
             return summary
@@ -95,15 +97,16 @@ def restore_current_releases(settings: Settings | None = None) -> list[str]:
         # Many test projects can share a slug; port-forward/tunnel keys by slug,
         # so only restore the newest release per slug.
         seen_slugs: set[str] = set()
-        for release, project in rows:
-            if project.slug in seen_slugs:
+        for release in rows:
+            slug = release.runtime_slug
+            if slug in seen_slugs:
                 continue
-            seen_slugs.add(project.slug)
+            seen_slugs.add(slug)
             try:
-                access = ensure_app_access(settings, project_slug=project.slug)
+                access = ensure_app_access(settings, project_slug=slug)
                 _apply_access(db, release=release, access=access, settings=settings)
                 db.commit()
-                msg = f"Restored {project.slug} → {access.app_url}"
+                msg = f"Restored {slug} → {access.app_url}"
                 if access.public_url:
                     msg += f" · share {access.public_url}"
                 elif settings.public_tunnel_enabled:
@@ -112,10 +115,10 @@ def restore_current_releases(settings: Settings | None = None) -> list[str]:
                 log.info("%s", msg)
                 for line in access.logs:
                     if line.startswith("ERROR"):
-                        log.warning("[%s] %s", project.slug, line)
+                        log.warning("[%s] %s", slug, line)
             except Exception as exc:  # noqa: BLE001
                 db.rollback()
-                err = f"Failed to restore access for {project.slug}: {exc}"
+                err = f"Failed to restore access for {slug}: {exc}"
                 summary.append(err)
                 log.exception("%s", err)
         return summary

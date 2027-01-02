@@ -190,7 +190,7 @@ class Project(Base):
     auto_deploy: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     replicas: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     approval_required_prod: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
+        Boolean, nullable=False, default=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -318,6 +318,11 @@ class Release(Base):
     image_tag: Mapped[str | None] = mapped_column(String(255), nullable=True)
     app_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     public_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    environment_name: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="development"
+    )
+    # The workload this release runs on. There is one current release per workload.
+    runtime_slug: Mapped[str] = mapped_column(String(80), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="healthy")
     is_current: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
