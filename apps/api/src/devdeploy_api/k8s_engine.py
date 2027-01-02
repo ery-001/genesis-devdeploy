@@ -19,6 +19,7 @@ log = logging.getLogger(__name__)
 # Track port-forwards so redeploys replace them.
 _PORT_FORWARDS: dict[str, subprocess.Popen] = {}
 _PORT_FORWARD_LOG_HANDLES: dict[str, object] = {}
+_PORT_FORWARD_PORTS: dict[str, int] = {}
 
 
 @dataclass
@@ -81,8 +82,21 @@ def _kubectl(settings: Settings, *args: str) -> tuple[int, str]:
 
 
 def host_port_for_slug(slug: str, base: int = 18080) -> int:
-    """Stable host port in 18080–18200 for port-forward."""
-    return base + (sum(ord(c) for c in slug) % 120)
+    """Host port in 18080–18199 for port-forward, the same each time if it's free.
+
+    Two slugs can map to one port, so skip ports another running app is using.
+    """
+    taken = {
+        port
+        for other, port in _PORT_FORWARD_PORTS.items()
+        if other != slug and _PORT_FORWARDS[other].poll() is None
+    }
+    start = sum(ord(c) for c in slug)
+    for step in range(120):
+        port = base + (start + step) % 120
+        if port not in taken:
+            return port
+    raise RuntimeError("No free host port between 18080 and 18199")
 
 
 def _terminate(proc: subprocess.Popen | None) -> None:
@@ -109,6 +123,7 @@ def _popen_kwargs() -> dict:
 def _stop_port_forward(slug: str) -> None:
     proc = _PORT_FORWARDS.pop(slug, None)
     handle = _PORT_FORWARD_LOG_HANDLES.pop(slug, None)
+    _PORT_FORWARD_PORTS.pop(slug, None)
     _terminate(proc)
     if handle is not None:
         try:
@@ -179,8 +194,8 @@ def ensure_port_forward(
 ) -> tuple[int, list[str]]:
     """Start kubectl port-forward so the app is reachable on the host."""
     logs: list[str] = []
-    host_port = host_port_for_slug(slug)
     _stop_port_forward(slug)
+    host_port = host_port_for_slug(slug)
     _free_host_port(host_port, logs)
 
     cmd = ["kubectl"]
@@ -209,6 +224,7 @@ def ensure_port_forward(
         return host_port, logs
     _PORT_FORWARDS[slug] = proc
     _PORT_FORWARD_LOG_HANDLES[slug] = log_fh
+    _PORT_FORWARD_PORTS[slug] = host_port
     logs.append(f"$ kubectl port-forward svc/{service} {host_port}:80")
 
     # Wait until the port accepts connections
@@ -541,13 +557,15 @@ def rollback_workload(
     image_tag: str,
 ) -> AccessResult:
     """Point the Deployment back at a previous image and wait for rollout."""
-    if effective_k8s_mock(settings) or not kubectl_available(settings):
+    if effective_k8s_mock(settings):
         return AccessResult(
             app_url=f"https://{project_slug}.apps.devdeploy.local",
             public_url=None,
             host_port=0,
-            logs=["Mock/offline rollback — control-plane release pointer updated only"],
+            logs=["Mock rollback — control-plane release pointer updated only"],
         )
+    if not kubectl_available(settings):
+        raise RuntimeError("the Kubernetes cluster is unreachable, so nothing was changed")
 
     namespace = f"dd-{project_slug}"[:63]
     logs: list[str] = []

@@ -199,6 +199,8 @@ class ReleaseOut(BaseModel):
     image_tag: str | None = None
     app_url: str | None = None
     public_url: str | None = None
+    environment_name: str
+    runtime_slug: str
     status: str
     is_current: bool
     created_at: datetime
@@ -306,6 +308,8 @@ class ApprovalOut(BaseModel):
     id: UUID
     deployment_job_id: UUID
     status: str
+    requested_by_user_id: UUID | None = None
+    decided_by_user_id: UUID | None = None
     note: str | None = None
     created_at: datetime
     decided_at: datetime | None = None

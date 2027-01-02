@@ -24,6 +24,7 @@ from devdeploy_api.models import (
 )
 from devdeploy_api.project_service import ensure_personal_org, get_project_for_user
 from devdeploy_api.redis_client import get_redis
+from devdeploy_api.workloads import workload_name
 
 MOCK_REPOS = [
     {
@@ -263,6 +264,7 @@ def enqueue_deployment(
     skip_queue: bool = False,
     runtime_slug: str | None = None,
     require_repo: bool = True,
+    requested_by: User | None = None,
 ) -> DeploymentJob:
     from devdeploy_api.models import DeploymentApproval, ProjectEnvironment
 
@@ -308,6 +310,7 @@ def enqueue_deployment(
             DeploymentApproval(
                 deployment_job_id=job.id,
                 status="pending",
+                requested_by_user_id=requested_by.id if requested_by else None,
             )
         )
     db.commit()
@@ -352,10 +355,12 @@ def manual_deploy(
     simulate_failure: bool = False,
     environment_name: str = "development",
 ) -> DeploymentJob:
+    from devdeploy_api.project_service import get_environment
     from devdeploy_api.rbac import require_project_role
 
     project = get_project_for_user(db, user, project_id)
     require_project_role(db, user, project, "developer")
+    environment = get_environment(db, project, environment_name)
     return enqueue_deployment(
         db,
         project,
@@ -363,7 +368,8 @@ def manual_deploy(
         git_ref=project.deploy_branch or project.default_branch,
         message="Manual deploy requested",
         simulate_failure=simulate_failure,
-        environment_name=environment_name,
+        environment_name=environment.name,
+        requested_by=user,
     )
 
 
@@ -416,10 +422,7 @@ def handle_push_event(db: DbSession, payload: dict[str, Any], delivery_id: str) 
 
 
 def preview_runtime_slug(project_slug: str, pr_number: int) -> str:
-    raw = f"{project_slug}-pr-{pr_number}"
-    # Keep k8s DNS-safe and within namespace budget.
-    cleaned = "".join(c if c.isalnum() or c == "-" else "-" for c in raw.lower())
-    return cleaned[:50].strip("-") or f"pr-{pr_number}"
+    return workload_name(project_slug, f"-pr-{pr_number}")
 
 
 def handle_pull_request_event(

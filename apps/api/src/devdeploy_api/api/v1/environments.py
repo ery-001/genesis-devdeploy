@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
+from devdeploy_api.audit import write_audit
 from devdeploy_api.deps import get_current_user, get_db
 from devdeploy_api.models import ProjectEnvironment, User
 from devdeploy_api.project_service import (
@@ -57,6 +58,16 @@ def patch_environment(
         env.deploy_branch = body.deploy_branch.strip() or None
     if body.replicas is not None:
         env.replicas = body.replicas
+    if body.approval_required is not None and body.approval_required != env.approval_required:
+        write_audit(
+            db,
+            organization_id=project.organization_id,
+            actor=user,
+            action="environment.approval_on" if body.approval_required else "environment.approval_off",
+            resource_type="environment",
+            resource_id=str(env.id),
+            detail=env.name,
+        )
     if body.approval_required is not None:
         env.approval_required = body.approval_required
         if env.name == "production":

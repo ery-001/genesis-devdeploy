@@ -127,6 +127,20 @@ def ensure_default_environments(db: DbSession, project: Project) -> None:
         )
 
 
+def get_environment(db: DbSession, project: Project, name: str) -> ProjectEnvironment:
+    """Look up an environment by name, refusing names the project doesn't have."""
+    ensure_default_environments(db, project)
+    db.flush()
+    env = db.execute(
+        select(ProjectEnvironment)
+        .where(ProjectEnvironment.project_id == project.id)
+        .where(ProjectEnvironment.name == name.strip().lower())
+    ).scalar_one_or_none()
+    if env is None:
+        raise HTTPException(status_code=400, detail=f"Unknown environment: {name}")
+    return env
+
+
 def create_project(
     db: DbSession,
     user: User,
@@ -160,6 +174,7 @@ def create_project(
         health_path="/health",
         auto_deploy=True,
         replicas=1,
+        approval_required_prod=True,
     )
     db.add(project)
     try:
@@ -224,7 +239,11 @@ def update_project(
     if fields.get("approval_required_prod", ...) is not ... and fields[
         "approval_required_prod"
     ] is not None:
-        project.approval_required_prod = bool(fields["approval_required_prod"])
+        required = bool(fields["approval_required_prod"])
+        if required != project.approval_required_prod:
+            # Otherwise a developer could switch off the check on their own deploys.
+            require_project_role(db, user, project, "admin")
+        project.approval_required_prod = required
         prod = db.execute(
             select(ProjectEnvironment)
             .where(ProjectEnvironment.project_id == project.id)

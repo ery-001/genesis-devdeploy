@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 import uuid
 from datetime import UTC, datetime
@@ -24,6 +25,9 @@ from devdeploy_api.models import (
     Release,
 )
 from devdeploy_api.redis_client import get_redis
+from devdeploy_api.workloads import environment_workload
+
+log = logging.getLogger(__name__)
 
 LIFECYCLE = (
     "queued",
@@ -38,6 +42,10 @@ LIFECYCLE = (
 )
 
 ACTIVE = frozenset({"queued", "building", "publishing", "deploying"})
+
+
+class JobNotFoundError(ValueError):
+    """The queued job no longer exists, usually because its project was deleted."""
 
 
 def _append_log(job: DeploymentJob, line: str) -> None:
@@ -55,10 +63,14 @@ def _set_status(db: DbSession, job: DeploymentJob, status: str, message: str) ->
     metrics.record_job_status(job.id, status)
 
 
-def _current_release(db: DbSession, project_id: uuid.UUID) -> Release | None:
+def _current_release(
+    db: DbSession, project_id: uuid.UUID, runtime_slug: str
+) -> Release | None:
+    """The live release of one workload (an environment or a preview)."""
     return db.execute(
         select(Release)
         .where(Release.project_id == project_id)
+        .where(Release.runtime_slug == runtime_slug)
         .where(Release.is_current.is_(True))
         .limit(1)
     ).scalar_one_or_none()
@@ -137,7 +149,7 @@ def process_job(job_id: uuid.UUID, *, step_delay: float = 0.15) -> DeploymentJob
     try:
         job = db.get(DeploymentJob, job_id)
         if job is None:
-            raise ValueError(f"job {job_id} not found")
+            raise JobNotFoundError(f"job {job_id} not found")
         if job.status in ("cancelled", "succeeded", "failed", "rolled_back"):
             return job
         if job.status == "pending_approval":
@@ -147,7 +159,10 @@ def process_job(job_id: uuid.UUID, *, step_delay: float = 0.15) -> DeploymentJob
         if project is None:
             raise ValueError("project missing")
 
-        prior = _current_release(db, project.id)
+        runtime_slug = job.runtime_slug or environment_workload(
+            project.slug, job.environment_name
+        )
+        prior = _current_release(db, project.id, runtime_slug)
 
         mode = "mock" if build_engine.effective_build_mock(settings) else "real"
         _set_status(
@@ -274,7 +289,6 @@ def process_job(job_id: uuid.UUID, *, step_delay: float = 0.15) -> DeploymentJob
         )
         env_vars = _load_env_vars(db, project.id, job.environment_name)
 
-        runtime_slug = (job.runtime_slug or project.slug).strip() or project.slug
         try:
             deploy = k8s_engine.deploy_to_cluster(
                 settings,
@@ -311,6 +325,8 @@ def process_job(job_id: uuid.UUID, *, step_delay: float = 0.15) -> DeploymentJob
             image_tag=job.image_tag,
             app_url=deploy.app_url,
             public_url=deploy.public_url,
+            environment_name=job.environment_name,
+            runtime_slug=runtime_slug,
             status="pending",
             is_current=False,
         )
@@ -333,6 +349,8 @@ def process_job(job_id: uuid.UUID, *, step_delay: float = 0.15) -> DeploymentJob
         db.commit()
 
         time.sleep(step_delay)
+        # Look again: another deploy may have finished during this build.
+        prior = _current_release(db, project.id, runtime_slug)
         if prior:
             prior.is_current = False
             prior.status = "superseded"
@@ -455,32 +473,38 @@ def _notify_preview_github(
         )
 
 
-def rollback_project(db: DbSession, project_id: uuid.UUID) -> Release:
-    """Restore previous healthy/superseded release; keep failed attempts intact."""
+def rollback_project(
+    db: DbSession, project_id: uuid.UUID, environment_name: str = "development"
+) -> Release:
+    """Restore an environment's previous release; other environments are untouched."""
     settings = get_settings()
-    current = _current_release(db, project_id)
+    project = db.get(Project, project_id)
+    if project is None:
+        raise ValueError("Project not found")
+    runtime_slug = environment_workload(project.slug, environment_name)
+    current = _current_release(db, project_id, runtime_slug)
     if current is None:
-        raise ValueError("No current release to roll back from")
+        raise ValueError(f"No current {environment_name} release to roll back from")
 
     previous = db.execute(
         select(Release)
         .where(Release.project_id == project_id)
+        .where(Release.runtime_slug == runtime_slug)
         .where(Release.id != current.id)
         .where(Release.status.in_(("healthy", "superseded")))
         .order_by(Release.created_at.desc())
         .limit(1)
     ).scalar_one_or_none()
     if previous is None:
-        raise ValueError("No previous release available")
+        raise ValueError(f"No previous {environment_name} release available")
 
-    project = db.get(Project, project_id)
     workload_logs: list[str] = []
     access: k8s_engine.AccessResult | None = None
-    if project and previous.image_tag:
+    if previous.image_tag:
         try:
             access = k8s_engine.rollback_workload(
                 settings,
-                project_slug=project.slug,
+                project_slug=runtime_slug,
                 image_tag=previous.image_tag,
             )
             workload_logs = access.logs
@@ -501,6 +525,7 @@ def rollback_project(db: DbSession, project_id: uuid.UUID) -> Release:
         project_id=project_id,
         status="rolled_back",
         trigger="rollback",
+        environment_name=environment_name,
         git_ref=None,
         message=f"Rolled back to {previous.image_digest[:19]}…",
         image_digest=previous.image_digest,
@@ -517,6 +542,16 @@ def rollback_project(db: DbSession, project_id: uuid.UUID) -> Release:
     return previous
 
 
+def _process_queued(raw: str | bytes, step_delay: float) -> None:
+    job_id = uuid.UUID(json.loads(raw)["id"])
+    try:
+        process_job(job_id, step_delay=step_delay)
+    except JobNotFoundError:
+        # Deleting a project leaves its queue entries behind. They must not stop
+        # the worker or fail someone else's deploy.
+        log.warning("Skipped queued job %s: it no longer exists", job_id)
+
+
 def worker_loop(*, once: bool = False, step_delay: float = 0.15) -> None:
     """BRPOP deployment queue and process jobs."""
     redis = get_redis()
@@ -528,9 +563,7 @@ def worker_loop(*, once: bool = False, step_delay: float = 0.15) -> None:
                     return
                 continue
             _, raw = item
-            payload = json.loads(raw)
-            job_id = uuid.UUID(payload["id"])
-            process_job(job_id, step_delay=step_delay)
+            _process_queued(raw, step_delay)
             if once:
                 return
     finally:
@@ -546,8 +579,7 @@ def drain_queue(step_delay: float = 0.05) -> int:
             raw = redis.rpop("devdeploy:deployments")
             if raw is None:
                 break
-            payload = json.loads(raw)
-            process_job(uuid.UUID(payload["id"]), step_delay=step_delay)
+            _process_queued(raw, step_delay)
             count += 1
     finally:
         redis.close()
